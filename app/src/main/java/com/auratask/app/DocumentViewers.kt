@@ -35,6 +35,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Notes
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -392,6 +393,7 @@ private fun PdfViewerScreen(
     var showJumpDialog by remember { mutableStateOf(false) }
 
     val initialPage = remember { DocProgressStore.getPosition(context, storedFile.id) }
+    var restored by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
     // Open PDF safely off main thread
@@ -421,17 +423,20 @@ private fun PdfViewerScreen(
 
     // Restore last read page once loaded
     LaunchedEffect(pageCount) {
-        if (pageCount > 0 && initialPage in 1 until pageCount) {
-            listState.scrollToItem(initialPage)
+        if (pageCount > 0 && !restored) {
+            if (initialPage in 1 until pageCount) {
+                listState.scrollToItem(initialPage)
+            }
+            restored = true
         }
     }
 
-    // Save reading progress on scroll
+    // Save reading progress on scroll (only after restoring previous position)
     val currentPageIndex by remember {
         derivedStateOf { listState.firstVisibleItemIndex.coerceIn(0, (pageCount - 1).coerceAtLeast(0)) }
     }
-    LaunchedEffect(currentPageIndex, pageCount) {
-        if (pageCount > 0) {
+    LaunchedEffect(currentPageIndex, pageCount, restored) {
+        if (pageCount > 0 && restored) {
             DocProgressStore.savePosition(context, storedFile.id, currentPageIndex, pageCount)
         }
     }
@@ -1155,15 +1160,19 @@ private fun PptxViewerScreen(
         pageCount = { slides.size.coerceAtLeast(1) },
     )
     val savedIndex = remember { DocProgressStore.getPosition(context, storedFile.id) }
+    var restored by remember { mutableStateOf(false) }
 
     LaunchedEffect(slides.size) {
-        if (slides.isNotEmpty() && savedIndex in 1 until slides.size) {
-            pagerState.scrollToPage(savedIndex)
+        if (slides.isNotEmpty() && !restored) {
+            if (savedIndex in 1 until slides.size) {
+                pagerState.scrollToPage(savedIndex)
+            }
+            restored = true
         }
     }
 
-    LaunchedEffect(pagerState.currentPage, slides.size) {
-        if (slides.isNotEmpty()) {
+    LaunchedEffect(pagerState.currentPage, slides.size, restored) {
+        if (slides.isNotEmpty() && restored) {
             DocProgressStore.savePosition(context, storedFile.id, pagerState.currentPage, slides.size)
         }
     }
@@ -1190,7 +1199,7 @@ private fun PptxViewerScreen(
                     }
                     IconButton(onClick = { showNotes = !showNotes }) {
                         Icon(
-                            Icons.Filled.Notes,
+                            Icons.AutoMirrored.Filled.Notes,
                             contentDescription = s.speakerNotes,
                             tint = if (showNotes) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                         )
@@ -1360,7 +1369,7 @@ private fun SlideCardView(
                     }
                     if (slide.notes.isNotBlank()) {
                         Icon(
-                            Icons.Filled.Notes,
+                            Icons.AutoMirrored.Filled.Notes,
                             contentDescription = null,
                             tint = fgColor.copy(alpha = 0.55f),
                             modifier = Modifier.size(16.dp),

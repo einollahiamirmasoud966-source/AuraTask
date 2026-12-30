@@ -1,9 +1,15 @@
-name: Build AuraTask v1.6 APK
+name: Build AuraTask APK
 
 on:
   push:
     branches: [ main, v1.6 ]
+    tags: [ 'v*' ]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional tag to publish/update GitHub Release (e.g. v1.7)'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -33,33 +39,90 @@ jobs:
         with:
           gradle-version: 8.11.1
 
+      - name: Decode fixed signing keystore (if configured in Secrets)
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > "$RUNNER_TEMP/auratask.jks"
+            echo "KEYSTORE_PATH=$RUNNER_TEMP/auratask.jks" >> "$GITHUB_ENV"
+            echo "fixed=true" >> "$GITHUB_OUTPUT"
+            echo "Using fixed signing keystore from GitHub Secrets."
+          else
+            echo "fixed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::KEYSTORE_* secrets are not fully configured. Building with ephemeral debug key (updates between builds will conflict until fixed signing is configured)."
+          fi
+
       - name: Run Unit Tests
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: gradle testDebugUnitTest --stacktrace
 
       - name: Build Debug APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: gradle assembleDebug --stacktrace
 
       - name: Prepare named APK
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk auratask-v1.6-debug.apk
-          ls -lh auratask-v1.6-debug.apk
-          sha256sum auratask-v1.6-debug.apk
+          VERSION=$(grep 'versionName' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+          OUT_NAME="auratask-v${VERSION}-debug.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$OUT_NAME"
+          echo "APK_NAME=$OUT_NAME" >> "$GITHUB_ENV"
+          echo "APP_VERSION=$VERSION" >> "$GITHUB_ENV"
+          ls -lh "$OUT_NAME"
+          sha256sum "$OUT_NAME"
 
-      - name: Upload APK artifact
+      - name: Build Signed Release APK (when fixed keystore is configured)
+        if: steps.signing.outputs.fixed == 'true'
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          gradle assembleRelease --stacktrace
+          REL_NAME="auratask-v${APP_VERSION}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$REL_NAME"
+          echo "REL_NAME=$REL_NAME" >> "$GITHUB_ENV"
+          ls -lh "$REL_NAME"
+          sha256sum "$REL_NAME"
+
+      - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: auratask-v1.6-debug
-          path: auratask-v1.6-debug.apk
+          name: auratask-apks
+          path: auratask-v*.apk
           retention-days: 30
 
-      - name: Publish GitHub Release v1.6
-        if: github.ref == 'refs/heads/v1.6' || github.ref == 'refs/heads/main'
+      - name: Publish GitHub Release (tags or manual dispatch only)
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.release_tag }}
         run: |
-          if ! gh release view v1.6 >/dev/null 2>&1; then
-            gh release create v1.6 --target "$GITHUB_SHA" --title "AuraTask v1.6 (Debug)" --notes-file RELEASE_NOTES_v1.6.md
-          else
-            gh release edit v1.6 --notes-file RELEASE_NOTES_v1.6.md
+          TAG="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          NOTES_FILE="RELEASE_NOTES_${TAG}.md"
+          if [ ! -f "$NOTES_FILE" ]; then
+            NOTES_FILE="RELEASE_NOTES_v1.6.md"
           fi
-          gh release upload v1.6 auratask-v1.6-debug.apk --clobber
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "AuraTask $TAG" --notes-file "$NOTES_FILE"
+          else
+            gh release edit "$TAG" --notes-file "$NOTES_FILE"
+          fi
+          if [ -n "$REL_NAME" ] && [ -f "$REL_NAME" ]; then
+            gh release upload "$TAG" "$REL_NAME" --clobber
+          fi
+          gh release upload "$TAG" "$APK_NAME" --clobber
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/auratask.jks"

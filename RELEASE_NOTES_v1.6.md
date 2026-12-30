@@ -1,3 +1,19 @@
+> [!IMPORTANT]
+> **راهنمای نصب روی نسخه ۱.۵ (بسیار مهم)**  
+> به‌دلیل تغییر کلید امضای دیجیتال (Signing Key) در نسخه ۱.۶، اندروید اجازه آپدیت مستقیم روی نسخه ۱.۵ را نمی‌دهد و ممکن است پیام `App not installed as package conflicts with an existing package` نمایش داده شود.  
+> **برای ارتقای بدون از دست رفتن اطلاعات:**
+> 1. در نسخه **۱.۵** به **تنظیمات ← خروجی JSON (پشتیبان)** بروید و فایل پشتیبان را ذخیره کنید.  
+>    *(توجه: فایل‌های PDF/Word/PowerPoint داخل تب «فایل‌ها» در JSON ذخیره نمی‌شوند؛ از نسخه اصلی آن‌ها روی گوشی مطمئن شوید.)*
+> 2. نسخه **۱.۵** را از گوشی حذف (Uninstall) کنید.
+> 3. فایل `auratask-v1.6-debug.apk` را نصب کنید.
+> 4. در نسخه **۱.۶** به **تنظیمات ← بازیابی از JSON** بروید و فایل بکاپ را وارد کنید (کاملاً سازگار با بکاپ ۱.۵).
+>
+> **Important upgrade note (from v1.5 to v1.6):**  
+> Because v1.6 is signed with a new signing key, Android cannot update directly over v1.5 (`App not installed as package conflicts with an existing package`).  
+> To upgrade safely: **Export JSON backup in v1.5** (and keep separate copies of any files stored under **Files**), **uninstall v1.5**, **install `auratask-v1.6-debug.apk`**, then **Import JSON in v1.6**.
+
+---
+
 ## نسخه ۱.۶ — نمایشگر داخلی PDF، Word و PowerPoint
 
 - **نمایشگر داخلی PDF (کاملاً آفلاین با `PdfRenderer`):** اسکرول روان عمودی، زوم دو انگشتی و دابل‌تپ، رفتن سریع به صفحه دلخواه، حالت شب ملایم برای مطالعه در نور کم، ذخیره و ادامه از آخرین صفحه خوانده‌شده، اشتراک‌گذاری و باز کردن با برنامه دیگر.

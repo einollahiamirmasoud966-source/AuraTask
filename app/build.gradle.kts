@@ -20,10 +20,34 @@ android {
         }
     }
 
+    val ksPath = System.getenv("KEYSTORE_PATH")
+    val ksPass = System.getenv("KEYSTORE_PASSWORD")
+    val keyAliasEnv = System.getenv("KEY_ALIAS")
+    val keyPass = System.getenv("KEY_PASSWORD")
+    val hasFixedSigning = !ksPath.isNullOrBlank() &&
+        !ksPass.isNullOrBlank() &&
+        !keyAliasEnv.isNullOrBlank() &&
+        !keyPass.isNullOrBlank() &&
+        file(ksPath).exists()
+
+    signingConfigs {
+        if (hasFixedSigning) {
+            create("auraFixed") {
+                storeFile = file(ksPath)
+                storePassword = ksPass
+                keyAlias = keyAliasEnv
+                keyPassword = keyPass
+            }
+        }
+    }
+
     buildTypes {
         debug {
             isDebuggable = true
             applicationIdSuffix = ""
+            if (hasFixedSigning) {
+                signingConfig = signingConfigs.getByName("auraFixed")
+            }
         }
         release {
             isMinifyEnabled = false
@@ -31,6 +55,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            if (hasFixedSigning) {
+                signingConfig = signingConfigs.getByName("auraFixed")
+            }
         }
     }
 

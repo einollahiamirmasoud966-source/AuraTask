@@ -983,7 +983,7 @@ fun SettingsDialog(
                     }
 
                     Text(
-                        "AuraTask v1.6 — PDF / Word / PowerPoint Reader",
+                        "AuraTask v1.7 — PDF / Word / PowerPoint Reader",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

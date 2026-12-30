@@ -460,6 +460,11 @@ private fun AppShell(
                             .filter(matchesSearchFilter)
                             .sortedWith(compareBy<TaskItem> { it.priority }.thenBy { it.dueMillis })
 
+                        val todayCompleted = data.tasks
+                            .filter { it.completed && it.completedAt > 0L && isSameDay(it.completedAt, now) }
+                            .filter(matchesSearchFilter)
+                            .sortedByDescending { it.completedAt }
+
                         val (doneToday, totalToday) = todayProgress(data.tasks, now)
 
                         TaskListView(
@@ -504,6 +509,7 @@ private fun AppShell(
                                 }
                             },
                             tasks = todayTasks,
+                            completedTasks = todayCompleted,
                             emptyText = s.emptyToday,
                             data = data,
                             s = s,
@@ -522,6 +528,10 @@ private fun AppShell(
                             .filter { !it.completed && it.projectId == 0L && it.dueMillis == 0L }
                             .filter(matchesSearchFilter)
                             .sortedByDescending { it.createdAt }
+                        val inboxCompleted = data.tasks
+                            .filter { it.completed && it.projectId == 0L && it.dueMillis == 0L }
+                            .filter(matchesSearchFilter)
+                            .sortedByDescending { it.completedAt }
                         TaskListView(
                             headerContent = {
                                 QuickAdd(s = s) { raw ->
@@ -539,6 +549,7 @@ private fun AppShell(
                                 }
                             },
                             tasks = inboxTasks,
+                            completedTasks = inboxCompleted,
                             emptyText = s.emptyInbox,
                             data = data,
                             s = s,
@@ -1079,6 +1090,7 @@ fun EmptyState(
 private fun TaskListView(
     headerContent: @Composable ColumnScope.() -> Unit,
     tasks: List<TaskItem>,
+    completedTasks: List<TaskItem> = emptyList(),
     emptyText: String,
     data: AppData,
     s: S,
@@ -1100,6 +1112,31 @@ private fun TaskListView(
             item { EmptyState(text = emptyText) }
         } else {
             items(tasks, key = { it.id }) { task ->
+                SwipeTaskRow(
+                    task = task,
+                    data = data,
+                    s = s,
+                    isPersian = isPersian,
+                    onToggle = { onToggle(task) },
+                    onDelete = { onDelete(task) },
+                    onEdit = { onEdit(task) },
+                    onFocus = { onFocus(task) },
+                    onOpenFile = onOpenFile,
+                    mutate = mutate,
+                )
+            }
+        }
+        if (completedTasks.isNotEmpty()) {
+            item(key = "completed_header") {
+                Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                    SectionHeader(s.completed, completedTasks.size, Emerald, isPersian)
+                }
+            }
+            items(completedTasks, key = { "done_${it.id}" }) { task ->
                 SwipeTaskRow(
                     task = task,
                     data = data,
@@ -1159,7 +1196,11 @@ private fun SwipeTaskRow(
                     contentAlignment = if (isComplete) Alignment.CenterStart else Alignment.CenterEnd,
                 ) {
                     Icon(
-                        if (isComplete) Icons.Filled.Check else Icons.Filled.Delete,
+                        when {
+                            !isComplete -> Icons.Filled.Delete
+                            task.completed -> Icons.Filled.Restore
+                            else -> Icons.Filled.Check
+                        },
                         contentDescription = null,
                         tint = if (isComplete) Emerald else RedP,
                     )
@@ -1187,8 +1228,7 @@ private fun TaskRow(
     var expanded by remember(task.id) { mutableStateOf(false) }
     var visualDone by remember(task.id, task.completed) { mutableStateOf(task.completed) }
     var pendingToggle by remember(task.id, task.completed) { mutableStateOf(false) }
-    val rowAlpha by animateFloatAsState(if (visualDone) 0.45f else 1f, tween(260), label = "rowAlpha")
-    val checkScale by animateFloatAsState(if (visualDone) 1.15f else 1f, tween(200), label = "check")
+    val checkScale by animateFloatAsState(if (visualDone) 1.08f else 1f, tween(180), label = "check")
     val scope = rememberCoroutineScope()
 
     val overdue = isOverdue(task)
@@ -1199,14 +1239,17 @@ private fun TaskRow(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .alpha(rowAlpha)
             .clip(RoundedCornerShape(20.dp))
             .clickable { expanded = !expanded },
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(
             width = 1.dp,
-            color = if (overdue) RedP.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.70f),
+            color = when {
+                visualDone -> Emerald.copy(alpha = 0.35f)
+                overdue -> RedP.copy(alpha = 0.35f)
+                else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.70f)
+            },
         ),
     ) {
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)) {
@@ -1463,9 +1506,14 @@ private fun ProjectsView(
             .filter { !it.completed && it.projectId == selectedProjectId }
             .filter(filterFn)
             .sortedWith(compareBy<TaskItem> { it.priority }.thenBy { if (it.dueMillis > 0L) it.dueMillis else Long.MAX_VALUE })
+        val projCompleted = data.tasks
+            .filter { it.completed && it.projectId == selectedProjectId }
+            .filter(filterFn)
+            .sortedByDescending { it.completedAt }
         TaskListView(
             headerContent = {},
             tasks = projTasks,
+            completedTasks = projCompleted,
             emptyText = s.emptyGeneric,
             data = data,
             s = s,
@@ -1634,23 +1682,30 @@ private fun CompletedView(
                     item { SectionHeader(label, list.size, Emerald, isPersian) }
                     items(list, key = { it.id }) { t ->
                         Card(
-                            modifier = Modifier.fillMaxWidth().alpha(0.62f),
+                            modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(18.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, Emerald.copy(alpha = 0.35f)),
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Icon(Icons.Filled.CheckCircle, null, tint = Emerald, modifier = Modifier.size(22.dp))
-                                Spacer(Modifier.width(10.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .background(Emerald)
+                                        .clickable { onRestore(t) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Filled.Check, contentDescription = s.restore, tint = Color.White, modifier = Modifier.size(16.dp))
+                                }
+                                Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(t.title, style = MaterialTheme.typography.titleSmall, textDecoration = TextDecoration.LineThrough, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(t.title, style = MaterialTheme.typography.titleSmall, textDecoration = TextDecoration.LineThrough, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     val proj = data.projects.firstOrNull { it.id == t.projectId }
                                     if (proj != null) Text(proj.name, style = MaterialTheme.typography.bodySmall, color = Color(proj.colorArgb))
-                                }
-                                IconButton(onClick = { onRestore(t) }) {
-                                    Icon(Icons.Filled.Restore, contentDescription = s.restore, tint = MaterialTheme.colorScheme.primary)
                                 }
                                 IconButton(onClick = { onDelete(t) }) {
                                     Icon(Icons.Filled.Delete, contentDescription = s.delete, tint = RedP)

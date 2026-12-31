@@ -9,6 +9,7 @@ import android.graphics.Color as AndroidColor
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import android.util.LruCache
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
@@ -870,6 +871,7 @@ private fun WordViewerScreen(
                     if (allText.isNotEmpty()) {
                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         cm.setPrimaryClip(ClipData.newPlainText(storedFile.name, allText))
+                        Toast.makeText(context, s.textCopied, Toast.LENGTH_SHORT).show()
                     }
                 }) {
                     Icon(Icons.Filled.ContentCopy, contentDescription = s.copyText)
@@ -1026,16 +1028,13 @@ private fun DocParagraphView(
                     end,
                 )
             }
-            // Highlight search query matches
-            val q = highlightQuery.trim()
-            if (q.isNotEmpty()) {
+            // Highlight Persian/Arabic-normalized search query matches
+            if (highlightQuery.isNotBlank()) {
                 val full = toString()
-                var idx = 0
-                while (true) {
-                    val found = full.indexOf(q, startIndex = idx, ignoreCase = true)
-                    if (found < 0) break
-                    addStyle(SpanStyle(background = highlightBg), found, found + q.length)
-                    idx = found + q.length
+                normalizedMatchRanges(full, highlightQuery).forEach { range ->
+                    if (range.first >= 0 && range.last < full.length) {
+                        addStyle(SpanStyle(background = highlightBg), range.first, range.last + 1)
+                    }
                 }
             }
         }
@@ -1476,6 +1475,7 @@ private fun TextViewerScreen(
                 IconButton(onClick = {
                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     cm.setPrimaryClip(ClipData.newPlainText(storedFile.name, text))
+                    Toast.makeText(context, s.textCopied, Toast.LENGTH_SHORT).show()
                 }) {
                     Icon(Icons.Filled.ContentCopy, contentDescription = s.copyText)
                 }

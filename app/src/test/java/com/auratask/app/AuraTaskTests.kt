@@ -47,6 +47,58 @@ class AuraTaskTests {
         assertEquals("مرتب کردن میز", plain.title)
         assertEquals(0L, plain.dueMillis)
         assertEquals(4, plain.priority)
+
+        // v1.8: Persian digits inside task title MUST stay Persian
+        val digitsKept = parseQuickAdd("مرور ۲ فصل فردا ساعت ۱۸", now)
+        assertEquals("مرور ۲ فصل", digitsKept.title)
+        assertTrue(digitsKept.dueMillis > now)
+    }
+
+    @Test
+    fun normalizedMatchRangesFindsArabicAndPersianVariants() {
+        val text = "این یک كتاب عالی درباره برنامه\u200Cنویسی است"
+        val hits = normalizedMatchRanges(text, "کتاب")
+        assertEquals(1, hits.size)
+        assertEquals("كتاب", text.substring(hits.first()))
+
+        val zwnjHits = normalizedMatchRanges(text, "برنامه نویسی")
+        assertEquals(1, zwnjHits.size)
+        assertEquals("برنامه\u200Cنویسی", text.substring(zwnjHits.first()))
+    }
+
+    @Test
+    fun weeklyStatsAndStreakCalculation() {
+        val now = Store.at(1798620000000L, 15, 0, 0)
+        val p1 = ProjectItem(1L, "درس", 0xFF0E7C6BL)
+        val tasks = listOf(
+            TaskItem(1L, "t1", completed = true, completedAt = now, projectId = 1L),
+            TaskItem(2L, "t2", completed = true, completedAt = addDays(now, -1), projectId = 1L),
+            TaskItem(3L, "t3", completed = true, completedAt = addDays(now, -2), projectId = 1L),
+            // Gap at -3 breaks streak at 3 days
+            TaskItem(4L, "t4", completed = true, completedAt = addDays(now, -4), projectId = 1L),
+            TaskItem(5L, "open", dueMillis = addDays(now, -1), energy = 1, projectId = 1L),
+            TaskItem(6L, "open2", energy = 3, projectId = 0L),
+        )
+        val files = listOf(
+            StoredFile(10L, "book.pdf", "1.pdf", "application/pdf", 1024L, now),
+            StoredFile(11L, "deck.pptx", "2.pptx", "", 2048L, now),
+        )
+        val snap = computeStats(AppData(projects = listOf(p1), tasks = tasks, files = files), now, isPersian = true)
+        assertEquals(3, snap.streakDays)
+        assertEquals(1, snap.completedToday)
+        assertEquals(4, snap.completedThisWeek)
+        assertEquals(4, snap.completedTotal)
+        assertEquals(2, snap.openCount)
+        assertEquals(1, snap.overdueCount)
+        assertEquals(1, snap.lowEnergyOpen)
+        assertEquals(1, snap.highEnergyOpen)
+        assertEquals(1, snap.pdfCount)
+        assertEquals(1, snap.pptCount)
+        assertEquals(3072L, snap.totalLibraryBytes)
+        assertEquals(7, snap.last7Days.size)
+        assertTrue(snap.last7Days.last().isToday)
+        assertEquals(4, snap.byProject.first().doneCount)
+        assertEquals(5, snap.byProject.first().totalCount)
     }
 
     @Test

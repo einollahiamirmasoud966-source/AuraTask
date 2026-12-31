@@ -178,6 +178,19 @@ data class S(
     val copyText: String,
     val textCopied: String,
     val monospaceFont: String,
+    // v1.8 stats
+    val stats: String,
+    val statsSubtitle: String,
+    val streakTitle: String,
+    val daysInRow: String,
+    val completedTodayStat: String,
+    val completedWeekStat: String,
+    val completedTotalStat: String,
+    val openTasksStat: String,
+    val last7Days: String,
+    val byProject: String,
+    val byEnergy: String,
+    val librarySummary: String,
 )
 
 val StringsFa = S(
@@ -357,6 +370,18 @@ val StringsFa = S(
     copyText = "کپی متن",
     textCopied = "متن کپی شد",
     monospaceFont = "فونت کد",
+    stats = "آمار و مرور هفتگی",
+    statsSubtitle = "رشته روزانه، نمودار ۷ روزه و پروژه‌ها",
+    streakTitle = "رشته انجام کار",
+    daysInRow = "روز پیاپی",
+    completedTodayStat = "امروز",
+    completedWeekStat = "۷ روز اخیر",
+    completedTotalStat = "کل انجام‌شده",
+    openTasksStat = "کار باز",
+    last7Days = "فعالیت ۷ روز اخیر",
+    byProject = "پیشرفت بر اساس پروژه",
+    byEnergy = "کارهای باز بر اساس انرژی",
+    librarySummary = "خلاصه کتابخانه فایل‌ها",
 )
 
 val StringsEn = S(
@@ -536,4 +561,16 @@ val StringsEn = S(
     copyText = "Copy text",
     textCopied = "Text copied",
     monospaceFont = "Monospace",
+    stats = "Weekly Stats",
+    statsSubtitle = "Streak, 7-day chart & projects",
+    streakTitle = "Daily streak",
+    daysInRow = "days in a row",
+    completedTodayStat = "Today",
+    completedWeekStat = "Last 7 days",
+    completedTotalStat = "Total done",
+    openTasksStat = "Open tasks",
+    last7Days = "Last 7 days activity",
+    byProject = "Progress by project",
+    byEnergy = "Open tasks by energy",
+    librarySummary = "Files library summary",
 )

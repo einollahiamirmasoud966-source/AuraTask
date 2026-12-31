@@ -58,8 +58,7 @@ fun isOverdue(task: TaskItem, now: Long = System.currentTimeMillis()): Boolean =
 
 fun upcomingGroup(task: TaskItem, now: Long = System.currentTimeMillis()): UpcomingGroup {
     if (task.dueMillis <= 0L) return UpcomingGroup.NO_DATE
-    if (task.dueMillis < now && !isSameDay(task.dueMillis, now)) return UpcomingGroup.OVERDUE
-    if (task.dueMillis < now && isSameDay(task.dueMillis, now)) return UpcomingGroup.OVERDUE
+    if (task.dueMillis < now) return UpcomingGroup.OVERDUE
     if (isSameDay(task.dueMillis, now)) return UpcomingGroup.TODAY
     if (isSameDay(task.dueMillis, addDays(now, 1))) return UpcomingGroup.TOMORROW
     val weekEnd = addDays(startOfDay(now), 7)
@@ -164,11 +163,11 @@ fun parseQuickAdd(raw: String, now: Long = System.currentTimeMillis()): QuickAdd
 
     var hour: Int? = null
     var minute = 0
-    val normCleaned = normalizeDigits(cleaned)
-    val timeRegex = Regex("(?i)(?:^|\\s)(?:ساعت\\s*|at\\s*)?(\\d{1,2})(?::(\\d{2}))?(?:\\s*(am|pm))?(?=\\s|$)")
-    for (m in timeRegex.findAll(normCleaned)) {
-        val hRaw = m.groupValues[1].toIntOrNull() ?: continue
-        val minStr = m.groupValues[2]
+    // Match time directly on [0-9۰-۹٠-٩] so original Persian digits in the title are preserved!
+    val timeRegex = Regex("(?i)(?:^|\\s)(?:ساعت\\s*|at\\s*)?([0-9۰-۹٠-٩]{1,2})(?::([0-9۰-۹٠-٩]{2}))?(?:\\s*(am|pm))?(?=\\s|$)")
+    for (m in timeRegex.findAll(cleaned)) {
+        val hRaw = normalizeDigits(m.groupValues[1]).toIntOrNull() ?: continue
+        val minStr = normalizeDigits(m.groupValues[2])
         val ampm = m.groupValues[3].lowercase(Locale.ROOT)
         val hasPrefix = m.value.contains("ساعت") || m.value.contains("at", ignoreCase = true)
         if (minStr.isEmpty() && ampm.isEmpty() && !hasPrefix) continue
@@ -179,7 +178,7 @@ fun parseQuickAdd(raw: String, now: Long = System.currentTimeMillis()): QuickAdd
         if (h !in 0..23 || mn !in 0..59) continue
         hour = h
         minute = mn
-        cleaned = normCleaned.removeRange(m.range).trim()
+        cleaned = cleaned.removeRange(m.range).trim()
         break
     }
 
@@ -368,4 +367,166 @@ fun isLikelyRtl(text: String): Boolean {
         if (rtl + ltr >= 40) break
     }
     return rtl > ltr
+}
+
+// ==================== v1.8 Search Highlight Mapping ====================
+
+private fun normalizeCharForMatch(ch: Char): Char? = when (ch) {
+    in '۰'..'۹' -> '0' + (ch - '۰')
+    in '٠'..'٩' -> '0' + (ch - '٠')
+    'ي', 'ى', 'ئ' -> 'ی'
+    'ك' -> 'ک'
+    'ؤ' -> 'و'
+    'ة' -> 'ه'
+    'أ', 'إ', 'آ' -> 'ا'
+    '\u200C', '\u200B', '\u200D', '\uFEFF' -> ' '
+    '\u064B', '\u064C', '\u064D', '\u064E', '\u064F', '\u0650', '\u0651', '\u0652' -> null
+    else -> ch.lowercaseChar()
+}
+
+fun normalizedMatchRanges(text: String, query: String): List<IntRange> {
+    val normQ = normalizeSearch(query)
+    if (normQ.isEmpty() || text.isEmpty()) return emptyList()
+    val normChars = StringBuilder(text.length)
+    val origIdx = IntArray(text.length)
+    var len = 0
+    var lastWasSpace = false
+    for (i in text.indices) {
+        val nc = normalizeCharForMatch(text[i]) ?: continue
+        if (nc.isWhitespace()) {
+            if (len == 0 || lastWasSpace) continue
+            normChars.append(' ')
+            origIdx[len++] = i
+            lastWasSpace = true
+        } else {
+            normChars.append(nc)
+            origIdx[len++] = i
+            lastWasSpace = false
+        }
+    }
+    val normText = normChars.toString()
+    val ranges = mutableListOf<IntRange>()
+    var from = 0
+    while (true) {
+        val hit = normText.indexOf(normQ, startIndex = from)
+        if (hit < 0) break
+        val endPos = (hit + normQ.length - 1).coerceAtMost(len - 1)
+        ranges.add(origIdx[hit]..origIdx[endPos])
+        from = hit + normQ.length
+    }
+    return ranges
+}
+
+// ==================== v1.8 Weekly Stats & Streak ====================
+
+data class DayStat(
+    val dayStartMillis: Long,
+    val label: String,
+    val completedCount: Int,
+    val isToday: Boolean,
+)
+
+data class ProjectStat(
+    val id: Long,
+    val name: String,
+    val colorArgb: Long,
+    val doneCount: Int,
+    val totalCount: Int,
+)
+
+data class StatsSnapshot(
+    val streakDays: Int,
+    val completedToday: Int,
+    val completedThisWeek: Int,
+    val completedTotal: Int,
+    val openCount: Int,
+    val overdueCount: Int,
+    val last7Days: List<DayStat>,
+    val byProject: List<ProjectStat>,
+    val lowEnergyOpen: Int,
+    val medEnergyOpen: Int,
+    val highEnergyOpen: Int,
+    val pdfCount: Int,
+    val wordCount: Int,
+    val pptCount: Int,
+    val otherFilesCount: Int,
+    val totalLibraryBytes: Long,
+)
+
+private val faShortWeekDays = arrayOf("", "ی", "د", "س", "چ", "پ", "ج", "ش")
+private val enShortWeekDays = arrayOf("", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
+
+fun computeStats(
+    data: AppData,
+    now: Long = System.currentTimeMillis(),
+    isPersian: Boolean = data.language != "en",
+): StatsSnapshot {
+    val todayStart = startOfDay(now)
+    val completedDays = data.tasks
+        .filter { it.completed && it.completedAt > 0L }
+        .map { startOfDay(it.completedAt) }
+        .toSet()
+
+    // Streak: consecutive days ending today (or yesterday if nothing done yet today)
+    var streak = 0
+    var cursor = if (todayStart in completedDays) todayStart else addDays(todayStart, -1)
+    while (cursor in completedDays) {
+        streak++
+        cursor = addDays(cursor, -1)
+    }
+
+    val last7 = (6 downTo 0).map { offset ->
+        val dayStart = addDays(todayStart, -offset)
+        val cal = Calendar.getInstance().apply { timeInMillis = dayStart }
+        val wd = cal.get(Calendar.DAY_OF_WEEK)
+        val label = if (isPersian) faShortWeekDays[wd] else enShortWeekDays[wd]
+        val cnt = data.tasks.count { it.completed && it.completedAt > 0L && isSameDay(it.completedAt, dayStart) }
+        DayStat(dayStart, label, cnt, offset == 0)
+    }
+
+    val byProject = data.projects.map { p ->
+        val pTasks = data.tasks.filter { it.projectId == p.id }
+        ProjectStat(
+            id = p.id,
+            name = p.name,
+            colorArgb = p.colorArgb,
+            doneCount = pTasks.count { it.completed },
+            totalCount = pTasks.size,
+        )
+    }.filter { it.totalCount > 0 }.sortedByDescending { it.totalCount }
+
+    val openTasks = data.tasks.filter { !it.completed }
+    var pdf = 0
+    var word = 0
+    var ppt = 0
+    var other = 0
+    var totalBytes = 0L
+    data.files.forEach { f ->
+        totalBytes += f.sizeBytes.coerceAtLeast(0L)
+        when (fileKind(f.name, f.mimeType)) {
+            FileKind.PDF -> pdf++
+            FileKind.WORD -> word++
+            FileKind.PRESENTATION -> ppt++
+            else -> other++
+        }
+    }
+
+    return StatsSnapshot(
+        streakDays = streak,
+        completedToday = last7.lastOrNull()?.completedCount ?: 0,
+        completedThisWeek = last7.sumOf { it.completedCount },
+        completedTotal = data.tasks.count { it.completed },
+        openCount = openTasks.size,
+        overdueCount = openTasks.count { isOverdue(it, now) },
+        last7Days = last7,
+        byProject = byProject,
+        lowEnergyOpen = openTasks.count { it.energy == 1 },
+        medEnergyOpen = openTasks.count { it.energy == 2 },
+        highEnergyOpen = openTasks.count { it.energy == 3 },
+        pdfCount = pdf,
+        wordCount = word,
+        pptCount = ppt,
+        otherFilesCount = other,
+        totalLibraryBytes = totalBytes,
+    )
 }

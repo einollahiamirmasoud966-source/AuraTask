@@ -36,7 +36,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
@@ -50,6 +49,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -59,7 +61,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 
-enum class View { TODAY, INBOX, UPCOMING, PROJECTS, MORE, FILES, MATRIX, COMPLETED }
+enum class View { TODAY, INBOX, UPCOMING, PROJECTS, MORE, FILES, MATRIX, COMPLETED, STATS }
 enum class Filter { ALL, LOW_ENERGY, P1, TWO_MIN }
 
 val Emerald = Color(0xFF2FA36B)
@@ -196,14 +198,25 @@ private fun AppShell(
     }
 
     // Proper Back button handling inside sub-views
-    BackHandler(enabled = view in setOf(View.FILES, View.MATRIX, View.COMPLETED) || (view == View.PROJECTS && selectedProjectId != 0L)) {
+    BackHandler(enabled = view in setOf(View.FILES, View.MATRIX, View.COMPLETED, View.STATS) || (view == View.PROJECTS && selectedProjectId != 0L)) {
         when {
             view == View.PROJECTS && selectedProjectId != 0L -> selectedProjectId = 0L
-            view in setOf(View.FILES, View.MATRIX, View.COMPLETED) -> view = View.MORE
+            view in setOf(View.FILES, View.MATRIX, View.COMPLETED, View.STATS) -> view = View.MORE
         }
     }
 
-    val now = System.currentTimeMillis()
+    // Refresh current day/time whenever app resumes so overnight sessions stay accurate
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                now = System.currentTimeMillis()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
     val normQ = remember(searchQuery) { normalizeSearch(searchQuery) }
 
     val matchesSearchFilter: (TaskItem) -> Boolean = { t ->
@@ -304,9 +317,10 @@ private fun AppShell(
         View.FILES -> s.files
         View.MATRIX -> s.matrix
         View.COMPLETED -> s.completed
+        View.STATS -> s.stats
     }
 
-    val isSubView = view in setOf(View.FILES, View.MATRIX, View.COMPLETED)
+    val isSubView = view in setOf(View.FILES, View.MATRIX, View.COMPLETED, View.STATS)
     val navHighlightView = if (isSubView) View.MORE else view
 
     Box(
@@ -343,7 +357,7 @@ private fun AppShell(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    if (view != View.FILES && view != View.MORE) {
+                    if (view != View.FILES && view != View.MORE && view != View.STATS) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             HeaderIconButton(Icons.Filled.Search, s.search) { searchOpen = !searchOpen }
                             Box {
@@ -433,7 +447,7 @@ private fun AppShell(
                     .fillMaxSize()
                     .padding(padding),
             ) {
-                AnimatedVisibility(visible = searchOpen && view != View.FILES && view != View.MORE) {
+                AnimatedVisibility(visible = searchOpen && view != View.FILES && view != View.MORE && view != View.STATS) {
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
@@ -475,6 +489,7 @@ private fun AppShell(
                                     s = s,
                                     isPersian = isPersian,
                                     onWindDown = { showWindDown = true },
+                                    onStats = { view = View.STATS },
                                 )
                                 Spacer(Modifier.height(10.dp))
                                 QuickAdd(s = s) { raw ->
@@ -600,10 +615,18 @@ private fun AppShell(
                     View.MORE -> MoreView(
                         s = s,
                         onFiles = { view = View.FILES },
+                        onStats = { view = View.STATS },
                         onMatrix = { view = View.MATRIX },
                         onCompleted = { view = View.COMPLETED },
                         onBrainDump = { showBrainDump = true },
                         onSettings = { showSettings = true },
+                    )
+
+                    View.STATS -> StatsView(
+                        data = data,
+                        now = now,
+                        s = s,
+                        isPersian = isPersian,
                     )
 
                     View.FILES -> FilesView(
@@ -690,8 +713,10 @@ private fun AppShell(
 
     focusTask?.let { ft ->
         val live = data.tasks.firstOrNull { it.id == ft.id } ?: ft
+        val liveAttached = live.linkedFileIds.mapNotNull { fid -> data.files.firstOrNull { it.id == fid } }
         FocusDialog(
             task = live,
+            attachedFiles = liveAttached,
             s = s,
             isPersian = isPersian,
             soundEnabled = data.soundEnabled,
@@ -705,6 +730,7 @@ private fun AppShell(
                     })
                 }
             },
+            onOpenFile = openTaskFile,
             onComplete = { toggleComplete(live) },
         )
     }
@@ -929,6 +955,7 @@ private fun TodayHero(
     s: S,
     isPersian: Boolean,
     onWindDown: () -> Unit,
+    onStats: () -> Unit = {},
 ) {
     val cal = Calendar.getInstance()
     val hour = cal.get(Calendar.HOUR_OF_DAY)
@@ -956,7 +983,14 @@ private fun TodayHero(
             Text(greeting, style = MaterialTheme.typography.headlineSmall, color = Color.White)
             Text(dateLabel, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.85f))
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onStats)
+                    .padding(vertical = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1532,6 +1566,7 @@ private fun ProjectsView(
 private fun MoreView(
     s: S,
     onFiles: () -> Unit,
+    onStats: () -> Unit,
     onMatrix: () -> Unit,
     onCompleted: () -> Unit,
     onBrainDump: () -> Unit,
@@ -1542,6 +1577,7 @@ private fun MoreView(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         MoreRow(Icons.Filled.FolderOpen, s.files, "PDF • Word • PowerPoint", Aura.Teal, onFiles)
+        MoreRow(Icons.Filled.BarChart, s.stats, s.statsSubtitle, Aura.Amber, onStats)
         MoreRow(Icons.Filled.GridView, s.matrix, "${s.urgent} / ${s.important}", Amber, onMatrix)
         MoreRow(Icons.Filled.CheckCircle, s.completed, "", Emerald, onCompleted)
         MoreRow(Icons.Filled.Lightbulb, s.brainDump, "", BlueP, onBrainDump)

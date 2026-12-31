@@ -505,11 +505,13 @@ fun ProjectEditorDialog(
 @Composable
 fun FocusDialog(
     task: TaskItem,
+    attachedFiles: List<StoredFile> = emptyList(),
     s: S,
     isPersian: Boolean,
     soundEnabled: Boolean,
     onDismiss: () -> Unit,
     onToggleSubtask: (Long) -> Unit,
+    onOpenFile: (StoredFile) -> Unit = {},
     onComplete: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -686,6 +688,32 @@ fun FocusDialog(
                                     onValueChange = { volume = it; noisePlayer.volume = it },
                                     modifier = Modifier.weight(1f),
                                 )
+                            }
+                        }
+                    }
+                }
+
+                // Attached study files (PDF / Word / PowerPoint) right inside Focus screen
+                if (attachedFiles.isNotEmpty()) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(s.attachedFiles, style = MaterialTheme.typography.titleSmall)
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                attachedFiles.forEach { sf ->
+                                    val k = fileKind(sf.name, sf.mimeType)
+                                    AssistChip(
+                                        onClick = { onOpenFile(sf) },
+                                        leadingIcon = { Icon(kindIcon(k), null, tint = kindColor(k), modifier = Modifier.size(16.dp)) },
+                                        label = { Text(sf.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    )
+                                }
                             }
                         }
                     }
@@ -983,7 +1011,7 @@ fun SettingsDialog(
                     }
 
                     Text(
-                        "AuraTask v1.7 — PDF / Word / PowerPoint Reader",
+                        "AuraTask v1.8 — PDF / Word / PowerPoint Reader",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
